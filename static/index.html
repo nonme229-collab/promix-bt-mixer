@@ -245,16 +245,21 @@
         </div>
       </section>
 
-      <!-- VIEW 5: YOUTUBE SEARCH, DIRECT URL & RECENT CACHE -->
+      <!-- VIEW 5: YOUTUBE & SOUNDCLOUD SEARCH, DIRECT URL & RECENT CACHE -->
       <section id="view-youtube" class="view-panel">
         <div class="panel-scroll">
           <div class="card">
             <div class="card-head">
-              <div class="card-title">▶ ค้นหาหรือวางลิงก์เพลง YouTube</div>
+              <div class="card-title">🎵 ค้นหาเพลง / วางลิงก์ YouTube & SoundCloud</div>
               <span id="ytTargetHint" style="font-size:11px; color:var(--cyan); font-weight:700;">เลือกช่องได้ทันที</span>
             </div>
+            <div class="pill-tabs" style="grid-template-columns:repeat(3,1fr); margin-bottom:8px;" id="sourceTabs">
+              <button class="pill-tab active" data-src="auto" onclick="setSearchSource('auto')">⚡ อัตโนมัติ</button>
+              <button class="pill-tab" data-src="soundcloud" onclick="setSearchSource('soundcloud')">☁️ SoundCloud</button>
+              <button class="pill-tab" data-src="youtube" onclick="setSearchSource('youtube')">▶️ YouTube</button>
+            </div>
             <form class="search-bar" onsubmit="doYoutubeSearch(event)">
-              <input id="ytSearchInput" class="search-input" type="search" placeholder="พิมพ์ชื่อเพลง ศิลปิน หรือวางลิงก์ YouTube..." autocomplete="off" />
+              <input id="ytSearchInput" class="search-input" type="search" placeholder="พิมพ์ชื่อเพลง ศิลปิน หรือวางลิงก์ YouTube / SoundCloud..." autocomplete="off" />
               <button id="ytSearchBtn" class="primary-btn" type="submit">ค้นหา</button>
             </form>
             <div class="chip-row">

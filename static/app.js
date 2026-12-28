@@ -17,6 +17,14 @@ let remoteMeters = { masterL: 0, masterR: 0, gr: 0, ch: { ch1: 0, ch2: 0, ch3: 0
 let autoFadeRAF = null;
 let seekDragging = false;
 let toastTimer = null;
+let searchSource = 'auto';
+
+function setSearchSource(src) {
+  searchSource = src;
+  document.querySelectorAll('#sourceTabs .pill-tab').forEach((el) => {
+    el.classList.toggle('active', el.dataset.src === src);
+  });
+}
 
 // ==================== UTILITIES ====================
 function fmtTime(sec) {
@@ -762,17 +770,17 @@ async function doYoutubeSearch(e) {
   const statusBox = document.getElementById('ytStatusBox');
   const listEl = document.getElementById('ytResultsList');
   statusBox.style.display = 'block';
-  statusBox.textContent = '🔍 กำลังค้นหาเพลงจาก YouTube...';
+  statusBox.textContent = '🔍 กำลังค้นหาเพลง...';
   listEl.innerHTML = '';
 
   try {
-    const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`);
+    const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(searchSource)}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'ค้นหาไม่สำเร็จ');
     statusBox.style.display = 'none';
     if (!data.results || data.results.length === 0) {
       statusBox.style.display = 'block';
-      statusBox.textContent = 'ไม่พบเพลงที่ค้นหา ลองพิมพ์คำอื่นหรือวางลิงก์ YouTube โดยตรง';
+      statusBox.textContent = 'ไม่พบเพลงที่ค้นหา ลองพิมพ์คำอื่นหรือสลับแหล่งเพลงด้านบน';
       return;
     }
     renderYoutubeCards(listEl, data.results);
@@ -821,7 +829,13 @@ async function loadYoutubeToChannel(cid, encodedItem, btnEl) {
     const res = await fetch('/api/youtube/prepare', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: item.id, url: item.url }),
+      body: JSON.stringify({
+        id: item.id,
+        url: item.url,
+        source: item.source || searchSource,
+        title: item.title,
+        thumbnail: item.thumbnail,
+      }),
     });
     const track = await res.json();
     if (!res.ok) throw new Error(track.detail || 'ดึงไฟล์เสียงไม่สำเร็จ');
@@ -837,7 +851,7 @@ async function loadYoutubeToChannel(cid, encodedItem, btnEl) {
     }
 
     renderAllUI();
-    showToast(`▶ เปิดเพลงใน ${CH_SHORT[cid]} แล้ว!`);
+    showToast(track.fallbackNote ? track.fallbackNote : `▶ เปิดเพลงใน ${CH_SHORT[cid]} แล้ว!`, 3200);
     switchTab('mixer');
   } catch (err) {
     showToast(`❌ ${err.message}`, 4000);
