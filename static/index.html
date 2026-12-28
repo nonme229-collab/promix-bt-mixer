@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PRO-MIX BT" />
+  <meta name="theme-color" content="#090c11" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <title>PRO-MIX BT · Digital Mixing Console</title>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOP CONSOLE BAR -->
+    <header class="topbar">
+      <div class="brand">
+        <span id="wsDot" class="ws-dot"></span>
+        <div class="brand-title">PRO-MIX <span>BT</span></div>
+      </div>
+
+      <div class="output-switcher" title="สลับอุปกรณ์ที่ส่งเสียงออกลำโพงบลูทูธ">
+        <button id="btnOutIphone" class="out-btn active" onclick="setOutputMode('iphone')">📱 iPhone</button>
+        <button id="btnOutPc" class="out-btn" onclick="setOutputMode('pc')">💻 PC</button>
+      </div>
+
+      <div class="top-actions">
+        <button class="icon-btn" onclick="openQrModal()" title="QR & เชื่อมต่อ">🔗</button>
+        <button class="icon-btn" onclick="resetMixer()" title="รีเซ็ตมิกเซอร์">↺</button>
+      </div>
+    </header>
+
+    <!-- iOS AUDIO UNLOCK BANNER -->
+    <div id="unlockBanner" class="unlock-banner" onclick="unlockAudio()">
+      <span>🔊 แตะเพื่อเปิดระบบเสียงบน iPhone (ส่งออกลำโพงบลูทูธ)</span>
+      <span class="unlock-pill">เปิดเสียงเลย</span>
+    </div>
+
+    <!-- MASTER OLED SPECTRUM & METERS -->
+    <section class="oled-strip">
+      <div class="spectrum-wrap">
+        <canvas id="spectrumCanvas"></canvas>
+        <div id="oledStatus" class="oled-overlay-text">OUT: IPHONE BLUETOOTH · READY</div>
+      </div>
+      <div class="oled-metrics">
+        <div class="metric-row">
+          <span class="metric-label">MASTER</span>
+          <span id="masterDbReadout" class="metric-val">+0.0 dB</span>
+        </div>
+        <div class="metric-row">
+          <span class="metric-label">GR</span>
+          <div class="gr-bar-bg"><div id="grBarFill" class="gr-bar-fill"></div></div>
+        </div>
+        <div class="metric-row">
+          <span class="metric-label">EQ</span>
+          <span id="eqPresetBadge" class="metric-val">FLAT</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- MAIN WORKSPACE -->
+    <main class="workspace">
+      <!-- VIEW 1: MIXER CONSOLE (4 CHANNELS + MASTER) -->
+      <section id="view-mixer" class="view-panel mixer-panel active">
+        <div id="stripsGrid" class="strips-grid"></div>
+
+        <!-- CROSSFADER BAR -->
+        <div class="crossfader-bar">
+          <span class="xf-label a">A</span>
+          <div id="crossfaderWrap" class="xf-track-wrap">
+            <div class="xf-rail"></div>
+            <div id="crossfaderThumb" class="xf-thumb" style="left: 50%"></div>
+          </div>
+          <span class="xf-label b">B</span>
+          <button id="btnAutoFade" class="autofade-btn" onclick="triggerAutoFade()">AUTO ⇄</button>
+        </div>
+      </section>
+
+      <!-- VIEW 2: CHANNEL DSP & TRANSPORT -->
+      <section id="view-channel" class="view-panel">
+        <div class="panel-scroll">
+          <div id="chDspTabs" class="pill-tabs"></div>
+
+          <div class="card">
+            <div class="card-head">
+              <div id="dspChTitle" class="card-title">CH 1 · YT A</div>
+              <div style="display:flex; gap:6px;">
+                <button class="icon-btn" onclick="jumpToYoutubeForChannel()">🎵 เลือก YouTube</button>
+                <label class="icon-btn" style="cursor:pointer;">
+                  📁 ไฟล์
+                  <input id="localFileInput" type="file" accept="audio/*" style="display:none" onchange="handleLocalUpload(event)" />
+                </label>
+              </div>
+            </div>
+
+            <div class="deck-banner">
+              <img id="dspThumb" class="yt-thumb" src="/static/icon.svg" alt="" />
+              <div class="yt-meta">
+                <div id="dspTrackTitle" class="yt-title">ยังไม่ได้โหลดเพลง — กดเลือกเพลงจาก YouTube</div>
+                <div id="dspTrackSub" class="yt-sub">0:00 / 0:00</div>
+              </div>
+            </div>
+
+            <div class="param-row">
+              <input id="dspSeek" class="pro-range" type="range" min="0" max="100" step="0.1" value="0" />
+            </div>
+
+            <div class="deck-transport-row">
+              <button id="dspBtnPlay" class="hw-btn play" style="padding:10px 4px" onclick="toggleSelectedPlay()">▶ เล่น</button>
+              <button class="hw-btn" style="padding:10px 4px" onclick="stopSelected()">■ หยุด</button>
+              <button id="dspBtnLoop" class="hw-btn" style="padding:10px 4px" onclick="toggleSelectedLoop()">🔁 วนซ้ำ</button>
+              <button id="dspBtnMic" class="hw-btn" style="padding:10px 4px; display:none;" onclick="toggleMicCh4()">🎙 ไมค์</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">🎛 Preamp, 3-Band EQ & Send</div>
+              <button class="icon-btn" onclick="resetSelectedChannelDSP()">รีเซ็ตช่องนี้</button>
+            </div>
+
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Input Gain (Trim)</span><span id="valChGain" class="param-val">0.0 dB</span></div>
+              <input id="slChGain" class="pro-range" type="range" min="-12" max="12" step="0.5" value="0" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">High-Pass Filter (ตัดเสียงทุ้มต่ำ)</span><span id="valChHpf" class="param-val">20 Hz</span></div>
+              <input id="slChHpf" class="pro-range" type="range" min="20" max="350" step="5" value="20" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">EQ High (8 kHz)</span><span id="valChHigh" class="param-val">0.0 dB</span></div>
+              <input id="slChHigh" class="pro-range" type="range" min="-15" max="15" step="0.5" value="0" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">EQ Mid (1 kHz)</span><span id="valChMid" class="param-val">0.0 dB</span></div>
+              <input id="slChMid" class="pro-range" type="range" min="-15" max="15" step="0.5" value="0" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">EQ Low (100 Hz)</span><span id="valChLow" class="param-val">0.0 dB</span></div>
+              <input id="slChLow" class="pro-range" type="range" min="-15" max="15" step="0.5" value="0" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Pan (ซ้าย – ขวา)</span><span id="valChPan" class="param-val">C</span></div>
+              <input id="slChPan" class="pro-range" type="range" min="-1" max="1" step="0.05" value="0" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Reverb Send (ก้อง/สะท้อน)</span><span id="valChRev" class="param-val">0%</span></div>
+              <input id="slChRev" class="pro-range" type="range" min="0" max="1" step="0.02" value="0" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Speed / Tempo</span><span id="valChRate" class="param-val">1.00x</span></div>
+              <input id="slChRate" class="pro-range" type="range" min="0.7" max="1.35" step="0.01" value="1.0" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: MASTER 7-BAND GRAPHIC EQ & BLUETOOTH SPEAKER TUNING -->
+      <section id="view-eq" class="view-panel">
+        <div class="panel-scroll">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">🔊 โปรไฟล์จูนลำโพงบลูทูธ (Speaker Presets)</div>
+            </div>
+            <div id="presetGrid" class="preset-grid"></div>
+            <div class="eq-curve-box">
+              <canvas id="eqCurveCanvas"></canvas>
+            </div>
+            <div id="geqGrid" class="geq-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">💥 Bass Boost & Stereo Matrix</div>
+              <button id="btnMasterMono" class="switch-btn" onclick="toggleMasterBool('mono')">MONO SUM</button>
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Sub Bass Boost (55 Hz)</span><span id="valBassSub" class="param-val">+0.0 dB</span></div>
+              <input id="slBassSub" class="pro-range" type="range" min="0" max="12" step="0.5" value="0" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Kick Punch (105 Hz)</span><span id="valBassPunch" class="param-val">+0.0 dB</span></div>
+              <input id="slBassPunch" class="pro-range" type="range" min="0" max="9" step="0.5" value="0" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Stereo Width (ความกว้างสเตอริโอ)</span><span id="valStereoWidth" class="param-val">100%</span></div>
+              <input id="slStereoWidth" class="pro-range" type="range" min="0" max="1.6" step="0.05" value="1.0" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: DYNAMICS (COMPRESSOR/LIMITER), REVERB & SFX -->
+      <section id="view-fx" class="view-panel">
+        <div class="panel-scroll">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">🛡 Compressor & Speaker Limiter</div>
+              <div style="display:flex; gap:6px;">
+                <button id="btnCompToggle" class="switch-btn on" onclick="toggleMasterBool('compEnabled')">COMP ON</button>
+                <button id="btnLimToggle" class="switch-btn on" onclick="toggleMasterBool('limiterEnabled')">LIMITER</button>
+              </div>
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Threshold (จุดเริ่มกดเสียง)</span><span id="valCompThresh" class="param-val">-14 dB</span></div>
+              <input id="slCompThresh" class="pro-range" type="range" min="-40" max="0" step="1" value="-14" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Ratio (อัตราส่วนบีบอัด)</span><span id="valCompRatio" class="param-val">4.0 : 1</span></div>
+              <input id="slCompRatio" class="pro-range" type="range" min="1" max="16" step="0.5" value="4" />
+            </div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Makeup Gain (ชดเชยความดัง)</span><span id="valCompMakeup" class="param-val">+0.0 dB</span></div>
+              <input id="slCompMakeup" class="pro-range" type="range" min="0" max="12" step="0.5" value="0" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">✨ Master Reverb FX</div>
+              <button id="btnRevToggle" class="switch-btn on" onclick="toggleMasterBool('reverbEnabled')">FX ON</button>
+            </div>
+            <div id="roomGrid" class="room-grid"></div>
+            <div class="param-row">
+              <div class="param-head"><span class="param-name">Master Reverb Return</span><span id="valRevReturn" class="param-val">25%</span></div>
+              <input id="slRevReturn" class="pro-range" type="range" min="0" max="1" step="0.02" value="0.25" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">🔥 Live Soundboard SFX</div>
+            </div>
+            <div class="sfx-grid">
+              <button class="sfx-pad" onclick="fireSFX('airhorn')"><span>📯</span>AIRHORN</button>
+              <button class="sfx-pad" onclick="fireSFX('subdrop')"><span>💣</span>SUB DROP</button>
+              <button class="sfx-pad" onclick="fireSFX('laser')"><span>⚡</span>LASER</button>
+              <button class="sfx-pad" onclick="fireSFX('clap')"><span>👏</span>CLAP</button>
+              <button class="sfx-pad" onclick="fireSFX('siren')"><span>🚨</span>SIREN</button>
+              <button class="sfx-pad" onclick="fireSFX('kick')"><span>🥁</span>KICK</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: YOUTUBE SEARCH, DIRECT URL & RECENT CACHE -->
+      <section id="view-youtube" class="view-panel">
+        <div class="panel-scroll">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">▶ ค้นหาหรือวางลิงก์เพลง YouTube</div>
+              <span id="ytTargetHint" style="font-size:11px; color:var(--cyan); font-weight:700;">เลือกช่องได้ทันที</span>
+            </div>
+            <form class="search-bar" onsubmit="doYoutubeSearch(event)">
+              <input id="ytSearchInput" class="search-input" type="search" placeholder="พิมพ์ชื่อเพลง ศิลปิน หรือวางลิงก์ YouTube..." autocomplete="off" />
+              <button id="ytSearchBtn" class="primary-btn" type="submit">ค้นหา</button>
+            </form>
+            <div class="chip-row">
+              <button class="chip" onclick="quickSearch('เพลงฮิตไทย')">🔥 เพลงฮิตไทย</button>
+              <button class="chip" onclick="quickSearch('lofi hip hop chill')">🎧 Lofi Chill</button>
+              <button class="chip" onclick="quickSearch('edm party remix')">⚡ EDM Party</button>
+              <button class="chip" onclick="quickSearch('acoustic thai cover')">🎸 Acoustic</button>
+              <button class="chip" onclick="quickSearch('ลูกทุ่งมันส์ๆ')">🎤 ลูกทุ่ง</button>
+            </div>
+          </div>
+
+          <div id="ytStatusBox" style="display:none; text-align:center; padding:12px; color:var(--cyan); font-weight:700; font-size:13px;"></div>
+
+          <div id="ytResultsList" class="yt-list"></div>
+
+          <div class="card" id="recentCard" style="display:none;">
+            <div class="card-head">
+              <div class="card-title">⚡ เพลงที่แคชไว้แล้ว (โหลดทันทีใน 0.2 วิ)</div>
+            </div>
+            <div id="recentList" class="yt-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- BOTTOM NAVIGATION -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="mixer" onclick="switchTab('mixer')">
+        <span class="nav-ico">🎚</span><span>MIXER</span>
+      </button>
+      <button class="nav-btn" data-tab="channel" onclick="switchTab('channel')">
+        <span class="nav-ico">🎛</span><span>CH DSP</span>
+      </button>
+      <button class="nav-btn" data-tab="eq" onclick="switchTab('eq')">
+        <span class="nav-ico">📊</span><span>7-EQ</span>
+      </button>
+      <button class="nav-btn" data-tab="fx" onclick="switchTab('fx')">
+        <span class="nav-ico">✨</span><span>FX / DYN</span>
+      </button>
+      <button class="nav-btn" data-tab="youtube" onclick="switchTab('youtube')">
+        <span class="nav-ico">▶️</span><span>YOUTUBE</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- QR & CONNECTION MODAL -->
+  <div id="qrModal" class="modal-backdrop" onclick="closeQrModal(event)">
+    <div class="modal-box" onclick="event.stopPropagation()">
+      <h3 style="margin:0 0 4px;">เชื่อมต่อ iPhone & ลำโพงบลูทูธ</h3>
+      <p style="margin:0; font-size:12px; color:var(--text-1);">สแกน QR นี้ด้วยกล้อง iPhone (ต้องอยู่ Wi-Fi วงเดียวกัน)</p>
+      <img id="qrImage" class="qr-img" src="/api/qr" alt="QR Code" />
+      <div id="mobileUrlBox" class="url-box">http://...</div>
+      <div id="presenceInfo" style="font-size:12px; color:var(--text-1); margin:8px 0;">
+        กำลังตรวจสอบการเชื่อมต่อ...
+      </div>
+      <div style="font-size:11px; color:var(--text-2); text-align:left; background:var(--bg-0); padding:8px; border-radius:8px; margin-bottom:10px; line-height:1.45;">
+        • <b>โหมด 📱 iPhone</b>: เสียงมิกซ์จะออกจาก iPhone ไปลำโพงบลูทูธโดยตรง<br/>
+        • <b>โหมด 💻 PC</b>: เปิดหน้า <code>/pc</code> บนคอม แล้ว iPhone จะเป็นรีโมทมิกเซอร์คุมเสียงออกลำโพงบลูทูธของคอม<br/>
+        • แนะนำใน Safari กด <b>แชร์ → เพิ่มไปยังหน้าจอโฮม</b> เพื่อใช้งานเต็มจอ!
+      </div>
+      <button class="primary-btn" style="width:100%" onclick="document.getElementById('qrModal').classList.remove('open')">ปิดหน้าต่าง</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/static/audio-engine.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
