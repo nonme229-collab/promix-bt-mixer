@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: promix-bt-mixer
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    envVars:
+      - key: CLOUD_MODE
+        value: "1"
+      - key: MAX_CACHE_FILES
+        value: "16"
