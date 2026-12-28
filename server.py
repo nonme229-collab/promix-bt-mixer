@@ -265,6 +265,135 @@ def get_ytdlp_base_opts() -> Dict[str, Any]:
     return opts
 
 
+def _clean_search_title(title: str) -> str:
+    cleaned = re.sub(r"\[[^\]]*\]|\([^\)]*(?:official|mv|video|lyric|audio|hd|4k|live)[^\)]*\)", " ", title, flags=re.I)
+    cleaned = re.sub(r"[|•·「」『』【】]", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or title
+
+
+def _fetch_youtube_oembed_title(vid: str) -> Optional[str]:
+    try:
+        r = httpx.get(
+            "https://www.youtube.com/oembed",
+            params={"url": f"https://www.youtube.com/watch?v={vid}", "format": "json"},
+            timeout=6.0,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            title = data.get("title")
+            author = data.get("author_name")
+            if title:
+                return f"{title} {author}" if author and author.lower() not in title.lower() else title
+    except Exception:
+        pass
+    return None
+
+
+def _search_soundcloud_sync(query: str, limit: int = 8) -> List[Dict[str, Any]]:
+    opts = {
+        **get_ytdlp_base_opts(),
+        "extract_flat": True,
+        "skip_download": True,
+    }
+    is_sc_url = "soundcloud.com/" in query.lower()
+    target = query if is_sc_url else f"scsearch{limit}:{query}"
+    if is_sc_url:
+        opts["extract_flat"] = False
+
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        res = ydl.extract_info(target, download=False)
+        if not res:
+            return []
+        entries = res.get("entries") if "entries" in res else [res]
+        results = []
+        for e in (entries or []):
+            if not e:
+                continue
+            eid = str(e.get("id") or "").strip()
+            if not eid:
+                continue
+            dur = float(e.get("duration") or 0)
+            thumbs = e.get("thumbnails") or []
+            thumb = e.get("thumbnail") or (thumbs[-1]["url"] if thumbs else "")
+            track_url = e.get("webpage_url") or e.get("url") or ""
+            if not track_url:
+                continue
+            safe_id = f"sc_{re.sub(r'[^A-Za-z0-9_-]', '', eid)[:32]}"
+            results.append({
+                "id": safe_id,
+                "title": e.get("title") or "SoundCloud Track",
+                "channel": e.get("uploader") or e.get("channel") or "SoundCloud",
+                "duration": dur,
+                "durationStr": format_duration(dur),
+                "thumbnail": thumb,
+                "url": track_url,
+                "source": "soundcloud",
+            })
+        return results
+
+
+def _prepare_soundcloud_sync(
+    cache_id: str,
+    url: str,
+    title_override: Optional[str] = None,
+    thumb_override: Optional[str] = None,
+    fallback_note: Optional[str] = None,
+) -> Dict[str, Any]:
+    safe_id = re.sub(r"[^A-Za-z0-9_-]", "", cache_id)[:40]
+    meta_path = CACHE_DIR / f"{safe_id}.json"
+    cached_audio = _find_cached_audio(safe_id)
+    if cached_audio and meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            cached_audio.touch()
+            meta_path.touch()
+            if fallback_note:
+                meta["fallbackNote"] = fallback_note
+            return meta
+        except Exception:
+            pass
+
+    fmt = "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio[acodec^=mp4a]/bestaudio"
+    outtmpl = str(CACHE_DIR / f"{safe_id}.%(ext)s")
+    dl_opts = {
+        **get_ytdlp_base_opts(),
+        "format": fmt,
+        "outtmpl": outtmpl,
+        "noplaylist": True,
+        "overwrites": True,
+    }
+    with yt_dlp.YoutubeDL(dl_opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+
+    cached_audio = _find_cached_audio(safe_id)
+    if not cached_audio:
+        raise RuntimeError("ดาวน์โหลดเสียงจาก SoundCloud ไม่สำเร็จ")
+
+    dur = float((info or {}).get("duration") or 0)
+    title = title_override or (info or {}).get("title") or "SoundCloud Track"
+    channel = (info or {}).get("uploader") or "SoundCloud"
+    thumb = thumb_override or (info or {}).get("thumbnail") or ""
+
+    meta = {
+        "id": safe_id,
+        "title": title,
+        "channel": channel,
+        "duration": dur,
+        "durationStr": format_duration(dur),
+        "thumbnail": thumb,
+        "audioUrl": f"/api/audio/{safe_id}",
+        "mode": "buffer",
+        "ext": cached_audio.suffix.lstrip("."),
+        "source": "soundcloud",
+    }
+    if fallback_note:
+        meta["fallbackNote"] = fallback_note
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    cleanup_cache()
+    return meta
+
+
 def _search_youtube_sync(query: str, limit: int = 8) -> List[Dict[str, Any]]:
     vid = extract_youtube_id(query)
     opts = {
@@ -324,7 +453,7 @@ def _find_cached_audio(vid: str) -> Optional[Path]:
     return None
 
 
-def _prepare_youtube_sync(vid: str) -> Dict[str, Any]:
+def _prepare_youtube_sync(vid: str, title_hint: Optional[str] = None) -> Dict[str, Any]:
     meta_path = CACHE_DIR / f"{vid}.json"
     cached_audio = _find_cached_audio(vid)
     if cached_audio and meta_path.exists():
@@ -366,9 +495,28 @@ def _prepare_youtube_sync(vid: str) -> Dict[str, Any]:
 
     if not info:
         err_text = str(last_err or "")
+        # Auto-fallback to SoundCloud when YouTube blocks cloud datacenter IPs!
+        if "Sign in" in err_text or "bot" in err_text.lower() or IS_CLOUD:
+            search_q = title_hint or _fetch_youtube_oembed_title(vid)
+            if search_q:
+                cleaned = _clean_search_title(search_q)
+                try:
+                    sc_matches = _search_soundcloud_sync(cleaned, limit=5)
+                    # Prefer full-length tracks (>= 45s) instead of 30s Go+ previews
+                    chosen = next((x for x in sc_matches if (x.get("duration") or 0) >= 45), sc_matches[0] if sc_matches else None)
+                    if chosen:
+                        return _prepare_soundcloud_sync(
+                            cache_id=chosen["id"],
+                            url=chosen["url"],
+                            title_override=title_hint or chosen["title"],
+                            thumb_override=f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                            fallback_note="☁️ โหลดเพลงเดียวกันจาก SoundCloud อัตโนมัติ (YouTube บล็อก IP คลาวด์)",
+                        )
+                except Exception:
+                    pass
         if "Sign in" in err_text or "bot" in err_text.lower():
             raise RuntimeError(
-                "YouTube ตรวจจับ IP ของคลาวด์ — กรุณาตั้งค่า YOUTUBE_COOKIES_B64 ในหน้า Environment ของคลาวด์ หรือลองเพลงอื่นครับ"
+                "YouTube ตรวจจับ IP ของคลาวด์ และไม่พบเพลงนี้บน SoundCloud — ลองเปลี่ยนแท็บเป็น SoundCloud หรือตั้งค่า YOUTUBE_COOKIES_FILE ใน Render ครับ"
             )
         raise RuntimeError(f"ไม่สามารถดึงข้อมูลเพลงจาก YouTube ได้: {last_err}")
 
@@ -490,25 +638,79 @@ async def api_qr(request: Request):
 
 
 @app.get("/api/youtube/search")
-async def api_youtube_search(q: str = Query(..., min_length=1)):
+async def api_youtube_search(
+    q: str = Query(..., min_length=1),
+    source: str = Query("auto"),
+):
+    query = q.strip()
     try:
-        results = await asyncio.to_thread(_search_youtube_sync, q.strip(), 8)
-        return {"query": q, "results": results}
+        if "soundcloud.com/" in query.lower() or source == "soundcloud":
+            results = await asyncio.to_thread(_search_soundcloud_sync, query, 8)
+            return {"query": query, "source": "soundcloud", "results": results}
+
+        if extract_youtube_id(query):
+            try:
+                results = await asyncio.to_thread(_search_youtube_sync, query, 1)
+                return {"query": query, "source": "youtube", "results": results}
+            except Exception:
+                # If cloud IP blocks YouTube video info, resolve via oEmbed so auto-fallback can play it!
+                vid = extract_youtube_id(query)
+                title = await asyncio.to_thread(_fetch_youtube_oembed_title, vid) if vid else None
+                if vid and title:
+                    return {
+                        "query": query,
+                        "source": "youtube",
+                        "results": [{
+                            "id": vid,
+                            "title": title,
+                            "channel": "YouTube (Auto-Fallback)",
+                            "duration": 0,
+                            "durationStr": "AUTO",
+                            "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                            "url": f"https://www.youtube.com/watch?v={vid}",
+                            "source": "youtube",
+                        }],
+                    }
+                raise
+
+        if source == "auto" and IS_CLOUD and not COOKIES_FILE:
+            results = await asyncio.to_thread(_search_soundcloud_sync, query, 8)
+            return {"query": query, "source": "soundcloud", "results": results}
+
+        results = await asyncio.to_thread(_search_youtube_sync, query, 8)
+        for item in results:
+            item["source"] = "youtube"
+        return {"query": query, "source": "youtube", "results": results}
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"ค้นหา YouTube ไม่สำเร็จ: {exc}")
+        raise HTTPException(status_code=500, detail=f"ค้นหาเพลงไม่สำเร็จ: {exc}")
 
 
 @app.post("/api/youtube/prepare")
 async def api_youtube_prepare(payload: Dict[str, Any]):
     raw = str(payload.get("url") or payload.get("id") or "").strip()
+    source = str(payload.get("source") or "").strip().lower()
+    title_hint = str(payload.get("title") or "").strip() or None
+    thumb_hint = str(payload.get("thumbnail") or "").strip() or None
+
+    if source == "soundcloud" or "soundcloud.com" in raw.lower() or str(payload.get("id") or "").startswith("sc_"):
+        sc_id = str(payload.get("id") or f"sc_{uuid.uuid4().hex[:10]}")
+        lock = download_locks.setdefault(sc_id, asyncio.Lock())
+        async with lock:
+            try:
+                return await asyncio.to_thread(
+                    _prepare_soundcloud_sync, sc_id, raw, title_hint, thumb_hint
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=f"ดึงเสียงจาก SoundCloud ไม่สำเร็จ: {exc}")
+
     vid = extract_youtube_id(raw)
     if not vid:
-        raise HTTPException(status_code=400, detail="ลิงก์หรือรหัส YouTube ไม่ถูกต้อง")
+        raise HTTPException(status_code=400, detail="ลิงก์หรือรหัสเพลงไม่ถูกต้อง")
 
     lock = download_locks.setdefault(vid, asyncio.Lock())
     async with lock:
         try:
-            meta = await asyncio.to_thread(_prepare_youtube_sync, vid)
+            meta = await asyncio.to_thread(_prepare_youtube_sync, vid, title_hint)
             return meta
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc))
@@ -516,8 +718,8 @@ async def api_youtube_prepare(payload: Dict[str, Any]):
 
 @app.get("/api/audio/{vid}")
 async def api_audio_file(vid: str):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
-        raise HTTPException(status_code=400, detail="Invalid video ID")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{4,48}", vid):
+        raise HTTPException(status_code=400, detail="Invalid audio ID")
     audio_path = _find_cached_audio(vid)
     if not audio_path:
         raise HTTPException(status_code=404, detail="Audio not cached")
